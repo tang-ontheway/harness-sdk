@@ -1132,3 +1132,55 @@ def test_format_request_skips_reasoning_content(model, caplog):
     messages_logged = [record.getMessage() for record in caplog.records]
     assert len(messages_logged) == 1
     assert "count=<2> | reasoningContent is not supported" in messages_logged[0]
+
+
+@pytest.mark.asyncio
+async def test_stream_tool_call_then_length_reports_max_tokens(ollama_client, model, agenerator, alist):
+    """When done_reason='length' occurs after a tool call, stopReason must be 'max_tokens' instead of 'tool_use'."""
+    tool_call = unittest.mock.Mock()
+    tool_call.function.name = "calculator"
+    tool_call.function.arguments = {"expression": "2+2"}
+
+    first = unittest.mock.Mock()
+    first.message.tool_calls = [tool_call]
+    first.message.content = None
+    first.message.thinking = None
+    first.done_reason = None
+
+    final = unittest.mock.Mock()
+    final.message.tool_calls = None
+    final.message.content = '<tool_call>{"name": "calculator", "arguments": {"expression": "3+'
+    final.message.thinking = None
+    final.done_reason = "length"
+    final.eval_count = 64
+    final.prompt_eval_count = 10
+    final.total_duration = 1_000_000
+
+    ollama_client.chat = unittest.mock.AsyncMock(return_value=agenerator([first, final]))
+
+    events = await alist(model.stream([{"role": "user", "content": [{"text": "Calculate 2+2 and 3+3"}]}]))
+    stop_reasons = [e["messageStop"]["stopReason"] for e in events if "messageStop" in e]
+    assert stop_reasons == ["max_tokens"]
+
+
+@pytest.mark.asyncio
+async def test_stream_tool_call_on_length_chunk_reports_max_tokens(ollama_client, model, agenerator, alist):
+    """When a tool call arrives on the same chunk as done_reason='length', stopReason must still be 'max_tokens'."""
+    tool_call = unittest.mock.Mock()
+    tool_call.function.name = "calculator"
+    tool_call.function.arguments = {"expression": "2+2"}
+
+    chunk = unittest.mock.Mock()
+    chunk.message.tool_calls = [tool_call]
+    chunk.message.content = None
+    chunk.message.thinking = None
+    chunk.done_reason = "length"
+    chunk.eval_count = 32
+    chunk.prompt_eval_count = 8
+    chunk.total_duration = 1_000_000
+
+    ollama_client.chat = unittest.mock.AsyncMock(return_value=agenerator([chunk]))
+
+    events = await alist(model.stream([{"role": "user", "content": [{"text": "Calculate 2+2"}]}]))
+    stop_reasons = [e["messageStop"]["stopReason"] for e in events if "messageStop" in e]
+    assert stop_reasons == ["max_tokens"]

@@ -422,7 +422,15 @@ class OllamaModel(Model):
                 raise ContextWindowOverflowException(str(error)) from error
             raise
 
-        stop_reason = "tool_use" if tool_requested else (event.done_reason if event else None)
+        # A "length" finish wins over collected tool calls: the model hit the
+        # token limit, so the turn may be truncated and tools must not execute.
+        done_reason = event.done_reason if event else None
+        if done_reason == "length":
+            stop_reason = "length"
+        elif tool_requested:
+            stop_reason = "tool_use"
+        else:
+            stop_reason = done_reason
 
         yield self.format_chunk({"chunk_type": "content_stop", "data_type": "text"})
         yield self.format_chunk({"chunk_type": "message_stop", "data": stop_reason})
